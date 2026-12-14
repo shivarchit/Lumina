@@ -140,14 +140,19 @@ jobs:
           IFS=. read -r MA MI PA <<< "$V"
           sed -i "s/^Version = .*/Version = \"$V\"/" FyneApp.toml
           sed -i "s/^Build = .*/Build = $((MA*10000 + MI*100 + PA))/" FyneApp.toml
-          # Sign with the persistent release keystore: Android only installs an
-          # update whose signature matches the installed app, so every release
-          # must use this same key.
+          # arm64-only: every phone since 2017; an all-ABI APK is ~4x the size.
+          # --release stamps Metadata().Release so the in-app update check runs.
+          # (`fyne release` is the Play Store .aab path and needs bundletool —
+          # for a sideloaded APK, package + re-sign is enough.)
+          fyne package --release -os android/arm64
+          # Re-sign with the persistent release keystore: Android only installs
+          # an update whose signature matches the installed app, so every
+          # release must use this same key.
           echo "$KEYSTORE_BASE64" | base64 -d > release.jks
-          # arm64-only: every phone since 2017; an all-ABI APK is ~4x the size
-          fyne release -os android/arm64 \
-            -keyStore release.jks -keyName lumina \
-            -keyStorePass "$KEYSTORE_PASS" -keyPass "$KEYSTORE_PASS"
+          BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          "$BT/apksigner" sign --ks release.jks --ks-key-alias lumina \
+            --ks-pass "pass:$KEYSTORE_PASS" --key-pass "pass:$KEYSTORE_PASS" Lumina.apk
+          "$BT/apksigner" verify --print-certs Lumina.apk | head -3
           rm release.jks
           mkdir -p ../dist
           cp Lumina.apk ../dist/Lumina-android.apk
