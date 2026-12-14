@@ -63,8 +63,9 @@ type ui struct {
 	updTag string // non-empty release tag = newer version available
 	updURL string // APK download (or release page) for that tag
 
-	fx    *fyne.Container // birthday easter-egg overlay (birthday.go)
-	egg29 time.Time       // when brightness last landed on 29
+	fx       *fyne.Container // birthday easter-egg overlay (birthday.go)
+	eggArmed bool            // brightness touched 29; waiting for a 2s hold on 12
+	eggT     *time.Timer     // running 2s hold-on-12 timer
 
 	aura          *aura
 	dim           *canvas.Rectangle // full-window scrim behind manage
@@ -351,13 +352,14 @@ func (u *ui) showHome() {
 	field := newDragField(u.bright,
 		func(v float64) {
 			u.bright = v
+			u.eggAt(int(v))
 			u.numTxt.Text = strconv.Itoa(int(v))
 			u.numTxt.Refresh()
 			// preview with the aura's cached color — no config read per drag event
 			u.aura.set(u.aura.col, v/100, u.power)
 		},
 		func(v int) {
-			u.eggBright(v)
+			u.eggAt(v)
 			u.sendPilot(fmt.Sprintf("brightness %d%%", v), map[string]interface{}{"dimming": v, "state": true})
 			go u.eng.SetLastState("", v, 0)
 			u.power = true

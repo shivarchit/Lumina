@@ -10,18 +10,38 @@ import (
 	"fyne.io/fyne/v2/canvas"
 )
 
-// Easter egg: land the brightness drag on 29, then on 12, within 5 seconds
-// (29/12, a birthday) — the screen fills with hearts, fireworks and a wish.
+// Easter egg: touch brightness 29 (29/12, a birthday), then — any time
+// after, no deadline — hold it on 12 for 2 seconds: the screen fills with
+// hearts, fireworks and a wish. Passing through 12 mid-drag doesn't count;
+// it must sit there.
 
-const eggWindow = 5 * time.Second
+func (u *ui) eggAt(v int) {
+	if v == 29 {
+		u.eggArmed = true
+		u.eggStop()
+		return
+	}
+	if !u.eggArmed {
+		return
+	}
+	if v != 12 {
+		u.eggStop()
+		return
+	}
+	if u.eggT == nil {
+		u.eggT = time.AfterFunc(2*time.Second, func() {
+			fyne.Do(func() {
+				u.eggArmed, u.eggT = false, nil
+				u.birthday()
+			})
+		})
+	}
+}
 
-func (u *ui) eggBright(v int) {
-	switch {
-	case v == 29:
-		u.egg29 = time.Now()
-	case v == 12 && !u.egg29.IsZero() && time.Since(u.egg29) < eggWindow:
-		u.egg29 = time.Time{}
-		u.birthday()
+func (u *ui) eggStop() {
+	if u.eggT != nil {
+		u.eggT.Stop()
+		u.eggT = nil
 	}
 }
 
