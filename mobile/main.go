@@ -60,6 +60,12 @@ type ui struct {
 	power      bool
 	lastSynced string // target already state-synced; avoids UDP per tab switch
 
+	updTag string // non-empty release tag = newer version available
+	updURL string // APK download (or release page) for that tag
+
+	fx    *fyne.Container // birthday easter-egg overlay (birthday.go)
+	egg29 time.Time       // when brightness last landed on 29
+
 	aura          *aura
 	dim           *canvas.Rectangle // full-window scrim behind manage
 	status        *canvas.Text
@@ -103,7 +109,9 @@ func main() {
 	u.dim = canvas.NewRectangle(scrimCol())
 	u.dim.Hide()
 	u.win.SetPadded(false) // edge-to-edge: no frame around the app
-	u.win.SetContent(container.NewStack(u.aura.layer, u.dim, u.content))
+	u.fx = container.NewWithoutLayout()
+	u.fx.Hide()
+	u.win.SetContent(container.NewStack(u.aura.layer, u.dim, u.content, u.fx))
 	// Android back inside manage returns home instead of minimizing the app;
 	// the scrim is visible exactly while manage is open
 	u.win.Canvas().SetOnTypedKey(func(k *fyne.KeyEvent) {
@@ -113,6 +121,7 @@ func main() {
 	})
 	u.refreshAura()
 	u.showHome()
+	go u.checkUpdate()
 	u.win.ShowAndRun()
 }
 
@@ -323,6 +332,11 @@ func (u *ui) showHome() {
 	})
 
 	head := container.NewVBox(gap(36), container.NewStack(container.NewVBox(title, subT), cycle), gap(8), dots)
+	if u.updTag != "" {
+		up := newWord("⬆ "+strings.ToUpper(u.updTag)+" AVAILABLE", 10, colAccent, u.openUpdate)
+		head.Add(gap(6))
+		head.Add(container.NewCenter(up))
+	}
 
 	// center: numeral floats in the glow, drag anywhere = brightness
 	u.numTxt = monoText(strconv.Itoa(int(u.bright)), 64, colText)
@@ -343,6 +357,7 @@ func (u *ui) showHome() {
 			u.aura.set(u.aura.col, v/100, u.power)
 		},
 		func(v int) {
+			u.eggBright(v)
 			u.sendPilot(fmt.Sprintf("brightness %d%%", v), map[string]interface{}{"dimming": v, "state": true})
 			go u.eng.SetLastState("", v, 0)
 			u.power = true

@@ -126,11 +126,29 @@ jobs:
         run: go install fyne.io/tools/cmd/fyne@latest
 
       - name: Build APK
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           cd mobile
+          # Stamp the release version (read back by the in-app update check via
+          # Metadata().Version) and a monotonic versionCode so Android accepts
+          # the APK as an upgrade.
+          V="${TAG#v}"
+          IFS=. read -r MA MI PA <<< "$V"
+          sed -i "s/^Version = .*/Version = \"$V\"/" FyneApp.toml
+          sed -i "s/^Build = .*/Build = $((MA*10000 + MI*100 + PA))/" FyneApp.toml
+          # Sign with the persistent release keystore: Android only installs an
+          # update whose signature matches the installed app, so every release
+          # must use this same key.
+          echo "$KEYSTORE_BASE64" | base64 -d > release.jks
           # arm64-only: every phone since 2017; an all-ABI APK is ~4x the size
-          fyne package -os android/arm64
+          fyne release -os android/arm64 \
+            -keyStore release.jks -keyName lumina \
+            -keyStorePass "$KEYSTORE_PASS" -keyPass "$KEYSTORE_PASS"
+          rm release.jks
           mkdir -p ../dist
           cp Lumina.apk ../dist/Lumina-android.apk
 
