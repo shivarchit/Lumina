@@ -60,8 +60,11 @@ func (u *ui) birthday() {
 	line2 := canvas.NewText("sweetheart ♥", color.NRGBA{0xFF, 0xFF, 0xFF, 0xFF})
 	line2.TextSize = 22
 	for i, t := range []*canvas.Text{line1, line2} {
-		t.Alignment = fyne.TextAlignCenter
+		// no Alignment: in a layout-less container the text box has zero
+		// size, and center alignment then draws the glyphs around the
+		// position instead of from it — size the box and place it instead
 		ts := t.MinSize()
+		t.Resize(ts)
 		t.Move(fyne.NewPos(float32(w/2)-ts.Width/2, float32(h*0.38)+float32(i)*40))
 		fx.Add(t)
 	}
