@@ -305,9 +305,13 @@ func (u *ui) showHome() {
 		msg := monoText("NO DEVICES ADDED", 11, colDim)
 		msg.Alignment = fyne.TextAlignCenter
 		go2 := newWord("✚ DISCOVER DEVICES", 13, colAccent, func() { u.showManage(true) })
-		u.content.Objects = []fyne.CanvasObject{container.NewCenter(
-			container.NewVBox(msg, gap(14), container.NewCenter(go2)),
-		)}
+		box := container.NewVBox(msg, gap(14), container.NewCenter(go2))
+		if u.updTag != "" { // an update must be reachable even before setup
+			box.Add(gap(10))
+			box.Add(container.NewCenter(
+				newWord(strings.ToUpper(u.updTag)+" AVAILABLE", 10, colAccent, u.openUpdate)))
+		}
+		u.content.Objects = []fyne.CanvasObject{container.NewCenter(box)}
 		u.content.Refresh()
 		return
 	}

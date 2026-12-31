@@ -4,9 +4,10 @@
 	android:versionCode="10"
 	android:versionName="0.1.0">
 
-	<application android:label="Lumina">
+	<application android:label="Lumina" android:icon="@mipmap/ic_launcher">
 	<activity android:name="org.golang.app.GoNativeActivity"
 		android:label="Lumina"
+		android:icon="@mipmap/ic_launcher"
 		android:screenOrientation="portrait"
 		android:configChanges="orientation|keyboardHidden|uiMode"
 		android:exported="true"

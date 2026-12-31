@@ -67,11 +67,8 @@ func pickUpdate(rel releaseInfo, version string) (tag, link string) {
 	return rel.Tag, link
 }
 
-// openUpdate hands the APK URL to the browser; Android's downloader and
-// package installer take it from there.
-// ponytail: no in-app download/verify/install (needs JNI intent glue à la
-// BitChord); add if the browser round-trip proves annoying.
-func (u *ui) openUpdate() {
+// openBrowser is the fallback update path: hand the URL to the browser.
+func (u *ui) openBrowser() {
 	if l, err := url.Parse(u.updURL); err == nil {
 		u.app.OpenURL(l)
 	}
