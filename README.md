@@ -53,9 +53,9 @@ Three home layouts, switchable under THEMES:
 - **Capsule** — a lava-lamp pill whose blobs drift in your light's color; drag it to dim, with power, kelvin, and sleep squares beside it
 - **Tiles** — an overview grid: live-color device tiles (drag a lit tile to dim), groups, scene cards, and the sleep timer on one screen
 
-| Light | Scenes | Timer |
-|-------|--------|-------|
-| ![Light](docs/screenshots/mobile/light.png) | ![Scenes](docs/screenshots/mobile/scenes.png) | ![Timer](docs/screenshots/mobile/timer.png) |
+| Classic | Capsule | Tiles |
+|---------|---------|-------|
+| ![Classic](docs/screenshots/mobile/classic.png) | ![Capsule](docs/screenshots/mobile/capsule.png) | ![Tiles](docs/screenshots/mobile/tiles.png) |
 
 ## Documentation
 
