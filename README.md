@@ -29,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/shivarchit/Lumina/master/install.sh
 irm https://raw.githubusercontent.com/shivarchit/Lumina/master/install.ps1 | iex
 ```
 
-**Android**: sideload `Lumina-android.apk` from the [latest release](https://github.com/shivarchit/Lumina/releases/latest) — where every desktop installer, zip, and tarball lives too.
+**Android**: sideload `Lumina-android.apk` from the [latest release](https://github.com/shivarchit/Lumina/releases/latest) — where every desktop installer, zip, and tarball lives too. That first sideload is the last manual one: when a new version ships, a pill appears in the app, and one tap downloads it for install.
 
 On first run, **allow Local Network access** when macOS asks — the app talks to your bulbs directly over LAN UDP, no cloud. Toggles reporting *failed*? See [troubleshooting](docs/troubleshooting.md).
 
@@ -46,6 +46,12 @@ Live per-bulb status chips, discovery, groups with concurrent fan-out, sleep tim
 ## Mobile — Aura
 
 The phone app drops the dial: **the screen is the bulb**. A full-screen glow renders your light's live color and brightness, drag anywhere to dim, and every control is a word in the bottom sheet — kelvin slider, preset dots, a full-spectrum hue wheel, scenes, sleep timer with a hero countdown, themes, and device management.
+
+Three home layouts, switchable under THEMES:
+
+- **Classic** — the full-screen aura above
+- **Capsule** — a lava-lamp pill whose blobs drift in your light's color; drag it to dim, with power, kelvin, and sleep squares beside it
+- **Tiles** — an overview grid: live-color device tiles (drag a lit tile to dim), groups, scene cards, and the sleep timer on one screen
 
 | Light | Scenes | Timer |
 |-------|--------|-------|
