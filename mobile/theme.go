@@ -23,8 +23,8 @@ func hex(v uint32) color.NRGBA {
 }
 
 var palettes = []palette{
-	{"mocha", "☾ NIGHT", hex(0x020203), hex(0xF8F8F4), hex(0xFFD9A0)},
-	{"latte", "⛅ DUSK", hex(0x35304A), hex(0xF5F2FA), hex(0xFFC6A0)},
+	{"mocha", "NIGHT", hex(0x020203), hex(0xF8F8F4), hex(0xFFD9A0)},
+	{"latte", "DUSK", hex(0x35304A), hex(0xF5F2FA), hex(0xFFC6A0)},
 	{"macchiato", "MACCHIATO", hex(0x181926), hex(0xCAD3F5), hex(0xC6A0F6)},
 	{"frappe", "FRAPPÉ", hex(0x232634), hex(0xC6D0F5), hex(0xCA9EE6)},
 	{"dracula", "DRACULA", hex(0x1D1E26), hex(0xF8F8F2), hex(0xBD93F9)},
@@ -40,7 +40,8 @@ var (
 	colText   = palettes[0].Text
 	colAccent = palettes[0].Accent
 
-	colDim   = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x59}
+	// 50% white on near-black ≈ 5:1 — keeps secondary text over the 3:1 floor
+	colDim   = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x80}
 	colFaint = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x14}
 	colOK    = color.NRGBA{R: 0xA6, G: 0xE3, B: 0xA1, A: 0xFF}
 	colErr   = color.NRGBA{R: 0xF3, G: 0x8B, B: 0xA8, A: 0xFF}
@@ -96,6 +97,9 @@ func (t *luminaTheme) Color(name fyne.ThemeColorName, _ fyne.ThemeVariant) color
 // JetBrains Mono replaces Fyne's boxy default monospace everywhere.
 func (t *luminaTheme) Font(style fyne.TextStyle) fyne.Resource {
 	if style.Monospace {
+		if style.Bold {
+			return resourceJetBrainsMonoBoldTtf
+		}
 		return resourceJetBrainsMonoRegularTtf
 	}
 	return t.Theme.Font(style)

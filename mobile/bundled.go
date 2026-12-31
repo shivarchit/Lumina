@@ -15,3 +15,10 @@ var resourceJetBrainsMonoRegularTtf = &fyne.StaticResource{
 	StaticName:    "JetBrainsMono-Regular.ttf",
 	StaticContent: resourceJetBrainsMonoRegularTtfData,
 }
+
+//go:embed JetBrainsMono-Bold.ttf
+var resourceJetBrainsMonoBoldTtfData []byte
+var resourceJetBrainsMonoBoldTtf = &fyne.StaticResource{
+	StaticName:    "JetBrainsMono-Bold.ttf",
+	StaticContent: resourceJetBrainsMonoBoldTtfData,
+}

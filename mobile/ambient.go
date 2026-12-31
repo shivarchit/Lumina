@@ -81,7 +81,8 @@ func (a *aura) set(col color.NRGBA, level float64, on bool) {
 	a.col, a.level, a.on = col, level, on
 	strength := 0.10
 	if on {
-		strength = 0.22 + level*0.48
+		// steeper curve so the glow visibly tracks the numeral (board audit)
+		strength = 0.30 + level*0.55
 	}
 	a.img.Translucency = 1 - strength
 	a.place(a.layer.Size())

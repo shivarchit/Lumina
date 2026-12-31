@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"time"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/canvas"
@@ -15,6 +16,14 @@ func monoText(s string, size float32, c color.Color) *canvas.Text {
 	t := canvas.NewText(s, c)
 	t.TextSize = size
 	t.TextStyle = fyne.TextStyle{Monospace: true}
+	return t
+}
+
+// boldText is monoText in the bundled bold weight.
+func boldText(s string, size float32, c color.Color) *canvas.Text {
+	t := canvas.NewText(s, c)
+	t.TextSize = size
+	t.TextStyle = fyne.TextStyle{Monospace: true, Bold: true}
 	return t
 }
 
@@ -52,9 +61,21 @@ func (w *word) set(text string, col color.NRGBA) {
 }
 
 func (w *word) Tapped(*fyne.PointEvent) {
-	if w.onTapped != nil {
-		w.onTapped()
+	if w.onTapped == nil {
+		return
 	}
+	// pressed-state flash: dip the label, restore after ~120ms
+	if w.lbl != nil {
+		w.lbl.Color = withAlpha(w.col, w.col.A/2)
+		w.lbl.Refresh()
+		time.AfterFunc(120*time.Millisecond, func() {
+			fyne.Do(func() {
+				w.lbl.Color = w.col
+				w.lbl.Refresh()
+			})
+		})
+	}
+	w.onTapped()
 }
 
 func (w *word) CreateRenderer() fyne.WidgetRenderer {
@@ -66,7 +87,7 @@ type wordRenderer struct{ w *word }
 
 func (r *wordRenderer) MinSize() fyne.Size {
 	ts := fyne.MeasureText(r.w.text, r.w.size, fyne.TextStyle{Monospace: true})
-	return fyne.NewSize(ts.Width+12, ts.Height+14) // breathing room = touch target
+	return fyne.NewSize(ts.Width+16, ts.Height+22) // breathing room = touch target
 }
 
 func (r *wordRenderer) Layout(s fyne.Size) {

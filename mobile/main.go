@@ -5,7 +5,6 @@ package main
 
 import (
 	"fmt"
-	"image"
 	"image/color"
 	"math"
 	"os"
@@ -55,7 +54,8 @@ type ui struct {
 
 	sel        string // device MAC or "g:"+group name
 	tab        string // light | scenes | timer | themes
-	huePick    bool   // light tab: full-spectrum slider open
+	lastScene  int    // session scene marker, seeded from config.LastScene
+	hintDone   bool   // SLIDE hint hides after the first successful drag
 	bright     float64
 	power      bool
 	lastSynced string // target already state-synced; avoids UDP per tab switch
@@ -68,6 +68,7 @@ type ui struct {
 	eggT     *time.Timer     // running 2s hold-on-12 timer
 
 	aura          *aura
+	caps          *capsule          // capsule-layout dimmer, nil elsewhere
 	dim           *canvas.Rectangle // full-window scrim behind manage
 	status        *canvas.Text
 	content       *fyne.Container
@@ -100,6 +101,7 @@ func main() {
 	if cfg.LastBrightness > 0 {
 		u.bright = float64(cfg.LastBrightness)
 	}
+	u.lastScene = cfg.LastScene
 	u.status = monoText("", 9, colDim)
 	u.content = container.NewStack()
 	u.aura = newAura()
@@ -158,6 +160,9 @@ func (u *ui) paint(c color.NRGBA, action string, params map[string]interface{}) 
 	u.power = true
 	u.showPower()
 	u.aura.set(c, u.bright/100, true)
+	if u.caps != nil {
+		u.caps.setState(u.bright, c, true)
+	}
 	u.sendPilot(action, params)
 	go u.eng.SetLastState(nrgbaHex(c), 0, 0)
 	u.refreshDesc()
@@ -286,6 +291,10 @@ func (u *ui) showHome() {
 	u.dim.Refresh()
 	u.manageRebuild = nil // drop the manage widget tree
 	u.timerTick = nil     // rebound below if the timer tab is open
+	u.caps = nil          // rebuilt below when the capsule layout is active
+	u.numTxt = nil
+	u.descTxt = nil
+	u.pwWord = nil
 	keys := u.selectable()
 	if u.sel == "" && len(keys) > 0 {
 		u.sel = keys[0]
@@ -303,72 +312,54 @@ func (u *ui) showHome() {
 		return
 	}
 
-	name, sub := u.targetLabel()
-	title := canvas.NewText(name, colText)
-	title.TextSize = 20
-	title.Alignment = fyne.TextAlignCenter
-	subT := monoText(strings.ToUpper(sub), 9, colDim)
-	subT.Alignment = fyne.TextAlignCenter
+	// tiles layout replaces the whole light-tab page; other tabs keep the
+	// classic hero behind their sheets so every control stays reachable
+	if u.layoutPref() == "tiles" && u.tab == "light" {
+		u.content.Objects = []fyne.CanvasObject{u.tilesPage()}
+		u.content.Refresh()
+		if u.lastSynced != u.sel {
+			u.lastSynced = u.sel
+			u.syncState()
+		}
+		return
+	}
 
-	// device dots: only when there is something to switch between
-	dots := container.NewHBox(layout.NewSpacer())
+	name, _ := u.targetLabel()
+	title := monoText(name, 18, colText)
+	title.Alignment = fyne.TextAlignCenter
+
+	// named chips replace the old ~6dp dots: real touch targets, tap to
+	// switch, ● marks the active one beside its colour (never colour alone)
+	chips := container.NewHBox(layout.NewSpacer())
 	if len(keys) > 1 {
+		cfg := u.eng.GetConfig()
+		label := map[string]string{}
+		for _, d := range cfg.SavedDevices {
+			label[core.NormMac(d.Mac)] = strings.ToUpper(d.Name)
+		}
+		for _, g := range cfg.Groups {
+			label["g:"+g.Name] = "◇ " + strings.ToUpper(g.Name)
+		}
 		for _, k := range keys {
-			d := canvas.NewCircle(colFaint)
+			k := k
+			text, col := label[k], colDim
 			if k == u.sel {
-				d.FillColor = colAccent
+				text, col = "● "+text, colAccent
 			}
-			dots.Add(container.NewGridWrap(fyne.NewSize(6, 6), d))
+			chips.Add(newWord(text, 10, col, func() {
+				u.sel = k
+				u.showHome() // sel changed → showHome re-syncs
+			}))
 		}
 	}
-	dots.Add(layout.NewSpacer())
-	cycle := newWord("", 11, colTransparent, func() {
-		for i, k := range keys {
-			if k == u.sel {
-				u.sel = keys[(i+1)%len(keys)]
-				break
-			}
-		}
-		u.showHome() // sel changed → showHome re-syncs
-	})
+	chips.Add(layout.NewSpacer())
 
-	head := container.NewVBox(gap(36), container.NewStack(container.NewVBox(title, subT), cycle), gap(8), dots)
+	head := container.NewVBox(gap(36), title, gap(4), container.NewHScroll(chips))
 	if u.updTag != "" {
-		up := newWord("⬆ "+strings.ToUpper(u.updTag)+" AVAILABLE", 10, colAccent, u.openUpdate)
+		up := newWord(strings.ToUpper(u.updTag)+" AVAILABLE", 10, colAccent, u.openUpdate)
 		head.Add(gap(6))
 		head.Add(container.NewCenter(up))
 	}
-
-	// center: numeral floats in the glow, drag anywhere = brightness
-	u.numTxt = monoText(strconv.Itoa(int(u.bright)), 64, colText)
-	u.numTxt.Alignment = fyne.TextAlignCenter
-	u.descTxt = monoText(u.describeLight(), 9, colDim)
-	u.descTxt.Alignment = fyne.TextAlignCenter
-	u.pwWord = newWord("ON", 12, colOK, u.togglePower)
-	u.showPower()
-	pct := monoText("%", 16, colDim)
-	numRow := container.NewHBox(layout.NewSpacer(), u.numTxt, pct, layout.NewSpacer())
-
-	field := newDragField(u.bright,
-		func(v float64) {
-			u.bright = v
-			u.eggAt(int(v))
-			u.numTxt.Text = strconv.Itoa(int(v))
-			u.numTxt.Refresh()
-			// preview with the aura's cached color — no config read per drag event
-			u.aura.set(u.aura.col, v/100, u.power)
-		},
-		func(v int) {
-			u.eggAt(v)
-			u.sendPilot(fmt.Sprintf("brightness %d%%", v), map[string]interface{}{"dimming": v, "state": true})
-			go u.eng.SetLastState("", v, 0)
-			u.power = true
-			u.showPower()
-			u.refreshAura()
-		},
-	)
-	hint := monoText("SLIDE ↑ ↓ TO DIM", 8, withAlpha(colText, 0x4D))
-	hint.Alignment = fyne.TextAlignCenter
 
 	// active sleep timer surfaces on the hero, whatever tab is open; this is
 	// the view's only countdown ticker — the timer tab hooks in via timerTick
@@ -403,13 +394,57 @@ func (u *ui) showHome() {
 		}
 	}()
 
-	// soft dark radial behind the text keeps it readable over a bright glow
-	ink := canvas.NewImageFromImage(inkWell)
-	ink.ScaleMode = canvas.ImageScaleFastest
-	center := container.NewStack(field,
-		container.NewCenter(container.NewGridWrap(fyne.NewSize(360, 320), ink)),
-		container.NewCenter(container.NewVBox(numRow, u.descTxt, gap(4), hint, gap(8),
-			container.NewCenter(u.pwWord), gap(2), timerTxt)))
+	var center fyne.CanvasObject
+	if u.layoutPref() == "capsule" {
+		center = u.capsuleCenter(timerTxt)
+	} else {
+		// classic: numeral floats in the glow, drag anywhere = brightness
+		u.numTxt = monoText(strconv.Itoa(int(u.bright)), 64, colText)
+		u.numTxt.Alignment = fyne.TextAlignCenter
+		u.descTxt = monoText(u.describeLight(), 9, colDim)
+		u.descTxt.Alignment = fyne.TextAlignCenter
+		u.pwWord = newWord("ON", 12, colOK, u.togglePower)
+		u.showPower()
+		pct := monoText("%", 16, colDim)
+		numRow := container.NewHBox(layout.NewSpacer(), u.numTxt, pct, layout.NewSpacer())
+
+		hint := monoText("SLIDE ↑ ↓ TO DIM", 10, withAlpha(colText, 0x73))
+		hint.Alignment = fyne.TextAlignCenter
+		if u.hintDone {
+			hint.Hide()
+		}
+
+		field := newDragField(u.bright,
+			func(v float64) {
+				u.bright = v
+				if !u.hintDone {
+					u.hintDone = true // the live glow response has taught the drag
+					hint.Hide()
+				}
+				u.eggAt(int(v))
+				u.numTxt.Text = strconv.Itoa(int(v))
+				u.numTxt.Refresh()
+				// preview with the aura's cached color — no config read per drag event
+				u.aura.set(u.aura.col, v/100, u.power)
+			},
+			func(v int) {
+				u.eggAt(v)
+				u.sendPilot(fmt.Sprintf("brightness %d%%", v), map[string]interface{}{"dimming": v, "state": true})
+				go u.eng.SetLastState("", v, 0)
+				u.power = true
+				u.showPower()
+				u.refreshAura()
+			},
+		)
+
+		// soft dark radial behind the text keeps it readable over a bright glow
+		ink := canvas.NewImageFromImage(inkWell)
+		ink.ScaleMode = canvas.ImageScaleFastest
+		center = container.NewStack(field,
+			container.NewCenter(container.NewGridWrap(fyne.NewSize(360, 320), ink)),
+			container.NewCenter(container.NewVBox(numRow, u.descTxt, gap(4), hint, gap(8),
+				container.NewCenter(u.pwWord), gap(2), timerTxt)))
+	}
 
 	u.content.Objects = []fyne.CanvasObject{container.NewBorder(head, u.sheet(), nil, nil, center)}
 	u.content.Refresh()
@@ -469,15 +504,22 @@ func (u *ui) syncState() {
 			}
 			if st.Brightness > 0 {
 				u.bright = float64(st.Brightness)
-				u.numTxt.Text = strconv.Itoa(st.Brightness)
-				u.numTxt.Refresh()
+				if u.numTxt != nil {
+					u.numTxt.Text = strconv.Itoa(st.Brightness)
+					u.numTxt.Refresh()
+				}
 			}
 			u.power = st.Power
 			u.showPower()
-			if c, ok := lightColor(st.ColorHex, st.Temp); ok {
+			c, ok := lightColor(st.ColorHex, st.Temp)
+			if ok {
 				u.aura.set(c, u.bright/100, u.power)
 			} else {
+				c = u.lightRGB()
 				u.refreshAura()
+			}
+			if u.caps != nil {
+				u.caps.setState(u.bright, c, u.power)
 			}
 		})
 	}()
@@ -499,6 +541,19 @@ func (u *ui) sheet() fyne.CanvasObject {
 		body = u.lightSheet()
 	}
 
+	inner := container.NewVBox(
+		gap(14),
+		body,
+		u.navRow(),
+		container.NewCenter(u.status),
+		gap(14),
+	)
+	// the rect extends past the bottom so only its top corners show rounded
+	return container.NewStack(sheetBG(0xCC), container.NewPadded(inner))
+}
+
+// navRow is the tab bar, shared by the sheet and the tiles page.
+func (u *ui) navRow() fyne.CanvasObject {
 	nav := container.NewHBox(layout.NewSpacer())
 	for _, t := range []string{"light", "scenes", "timer", "themes", "manage"} {
 		t := t
@@ -516,16 +571,7 @@ func (u *ui) sheet() fyne.CanvasObject {
 		}))
 	}
 	nav.Add(layout.NewSpacer())
-
-	inner := container.NewVBox(
-		gap(14),
-		body,
-		nav,
-		container.NewCenter(u.status),
-		gap(14),
-	)
-	// the rect extends past the bottom so only its top corners show rounded
-	return container.NewStack(sheetBG(0xCC), container.NewPadded(inner))
+	return nav
 }
 
 // sheetBG is the rounded sheet surface; negative bottom padding pushes the
@@ -539,7 +585,7 @@ func sheetBG(alpha uint8) fyne.CanvasObject {
 }
 
 func sheetLabel(s string) fyne.CanvasObject {
-	return container.NewPadded(monoText(strings.ToUpper(s), 8, colDim))
+	return container.NewPadded(monoText(strings.ToUpper(s), 10, colDim))
 }
 
 // light: temp bar + color dots
@@ -551,6 +597,9 @@ func (u *ui) lightSheet() fyne.CanvasObject {
 		func(v float64) {
 			u.power = true
 			u.showPower()
+			if u.caps != nil {
+				u.caps.setState(u.bright, kelvinColor(v), true)
+			}
 			u.sendPilot(fmt.Sprintf("%dK", int(v)), map[string]interface{}{"temp": int(v), "state": true})
 			go func() { // persist off the UI thread: two JSON writes
 				u.eng.ClearLastColor() // white mode: temp, not old RGB, restores
@@ -560,32 +609,24 @@ func (u *ui) lightSheet() fyne.CanvasObject {
 		})
 
 	dotRow := container.NewHBox(layout.NewSpacer())
-	dot := func(obj fyne.CanvasObject, tapped func()) {
-		tap := newWord(" ", 11, colTransparent, tapped)
-		dotRow.Add(container.NewStack(container.NewCenter(container.NewGridWrap(fyne.NewSize(17, 17), obj)), tap))
-		dotRow.Add(layout.NewSpacer())
-	}
 	for _, c := range presetColors {
 		c := c
-		dot(canvas.NewCircle(c), func() { u.paintRGB(c) })
+		tap := newWord(" ", 11, colTransparent, func() { u.paintRGB(c) })
+		dotRow.Add(container.NewStack(container.NewCenter(container.NewGridWrap(fyne.NewSize(17, 17), canvas.NewCircle(c))), tap))
+		dotRow.Add(layout.NewSpacer())
 	}
-	// last dot: hue wheel — toggles the full-spectrum slider
-	wheel := canvas.NewImageFromImage(hueDot)
-	wheel.ScaleMode = canvas.ImageScaleFastest
-	dot(wheel, func() {
-		u.huePick = !u.huePick
-		u.showHome()
-	})
 
-	box := container.NewVBox(temp, gap(4), dotRow, gap(4))
-	if u.huePick {
-		hue := newGSlider(0, 360, 180, hueColor,
-			func(v float64) { u.aura.set(hueColor(v), u.bright/100, true) },
-			func(v float64) { u.paintRGB(hueColor(v)) })
-		box.Add(hue)
-		box.Add(gap(4))
-	}
-	return box
+	// full-spectrum slider always visible — the old hue-wheel toggle dot
+	// read as a ninth preset and hid the feature
+	hue := newGSlider(0, 360, 180, hueColor,
+		func(v float64) { u.aura.set(hueColor(v), u.bright/100, true) },
+		func(v float64) { u.paintRGB(hueColor(v)) })
+
+	return container.NewVBox(
+		sheetLabel("kelvin"), temp,
+		sheetLabel("presets"), dotRow, gap(4),
+		sheetLabel("color"), hue,
+	)
 }
 
 // paintRGB sends a solid color, shared by preset dots and the hue slider.
@@ -617,22 +658,6 @@ func hueColor(h float64) color.NRGBA {
 	return color.NRGBA{R: uint8(r * 255), G: uint8(g * 255), B: uint8(b * 255), A: 0xFF}
 }
 
-// hueDot is the little color wheel that opens the hue slider, baked once.
-var hueDot = func() image.Image {
-	const n, r = 64, 30.0
-	img := image.NewNRGBA(image.Rect(0, 0, n, n))
-	for y := 0; y < n; y++ {
-		for x := 0; x < n; x++ {
-			dx, dy := float64(x)-n/2, float64(y)-n/2
-			if math.Hypot(dx, dy) > r {
-				continue
-			}
-			img.SetNRGBA(x, y, hueColor(math.Atan2(dy, dx)*180/math.Pi+180))
-		}
-	}
-	return img
-}()
-
 // scenes: tinted words, tap = the room becomes it
 func (u *ui) scenesSheet() fyne.CanvasObject {
 	grid := container.NewGridWithColumns(2)
@@ -640,9 +665,15 @@ func (u *ui) scenesSheet() fyne.CanvasObject {
 		sc := sc
 		// ponytail: persists the scene tint as LastColor so the aura restores;
 		// desktop will read it as a plain RGB — add LastSceneID in core if that
-		// ever matters.
-		w := newWord(sc.Name, 12, sc.Tint, func() {
+		// ever matters. Marker is session-only, seeded from config.LastScene.
+		label := sc.Name
+		if sc.ID == u.lastScene {
+			label = "● " + label
+		}
+		w := newWord(label, 12, sc.Tint, func() {
+			u.lastScene = sc.ID
 			u.paint(sc.Tint, strings.ToLower(sc.Name), map[string]interface{}{"sceneId": sc.ID, "state": true})
+			u.showHome() // rebuild moves the ● marker
 		})
 		grid.Add(w)
 	}
@@ -661,46 +692,56 @@ func (u *ui) countdownStr() string {
 	return fmt.Sprintf("%d:%02d", int(left.Minutes()), int(left.Seconds())%60)
 }
 
+// startSleep arms the sleep timer; shared by the timer sheet, the capsule
+// quick square and the tiles timer card.
+func (u *ui) startSleep(mins int) {
+	if u.timerT != nil {
+		u.timerT.Stop()
+	}
+	ts := u.targets()
+	dur := time.Duration(mins) * time.Minute
+	u.timerEnd = time.Now().Add(dur)
+	u.timerT = time.AfterFunc(dur, func() {
+		u.report("sleep off", u.eng.SetPower(ts, false))
+		fyne.Do(func() { // hero must reflect the off state, not just the bulb
+			u.timerEnd = time.Time{}
+			u.power = false
+			u.showPower()
+			u.refreshAura()
+		})
+	})
+	if u.timerTick != nil {
+		u.timerTick() // countdown itself is the feedback — no status line
+	}
+}
+
 // timer: countdown + presets + manual entry
 func (u *ui) timerSheet() fyne.CanvasObject {
-	disp := monoText("–", 34, colText)
+	disp := monoText("", 34, colText)
 	disp.Alignment = fyne.TextAlignCenter
-	sub := monoText("SLEEP TIMER · TURNS TARGET OFF", 8, colDim)
+	sub := monoText("SLEEP TIMER · TURNS TARGET OFF", 10, colDim)
 	sub.Alignment = fyne.TextAlignCenter
 
 	render := func() {
-		disp.Text = "–"
-		if s := u.countdownStr(); s != "" {
-			disp.Text = s
+		// no idle dash: the countdown appears only when a timer runs
+		disp.Text = u.countdownStr()
+		if disp.Text == "" {
+			disp.Hide()
+		} else {
+			disp.Show()
 		}
 		disp.Refresh()
 	}
 	render()
 	u.timerTick = render // hero's per-second ticker drives this display too
 
-	start := func(mins int) {
-		if u.timerT != nil {
-			u.timerT.Stop()
-		}
-		ts := u.targets()
-		dur := time.Duration(mins) * time.Minute
-		u.timerEnd = time.Now().Add(dur)
-		u.timerT = time.AfterFunc(dur, func() {
-			u.report("sleep off", u.eng.SetPower(ts, false))
-			fyne.Do(func() { // hero must reflect the off state, not just the bulb
-				u.timerEnd = time.Time{}
-				u.power = false
-				u.showPower()
-				u.refreshAura()
-			})
-		})
-		render() // countdown itself is the feedback — no status line
-	}
+	start := u.startSleep // timerTick is render, so arming repaints the sheet
 
+	// presets are the primary action: biggest words on the sheet
 	presets := container.NewHBox(layout.NewSpacer())
 	for _, m := range []int{15, 30, 60, 120} {
 		m := m
-		presets.Add(newWord(strconv.Itoa(m), 11, colDim, func() { start(m) }))
+		presets.Add(newWord(strconv.Itoa(m)+"M", 14, colText, func() { start(m) }))
 	}
 	presets.Add(layout.NewSpacer())
 
@@ -734,11 +775,11 @@ func (u *ui) themesSheet() fyne.CanvasObject {
 	cur := paletteFor(u.eng.GetConfig().Theme)
 	for _, p := range palettes {
 		p := p
-		c := p.Accent
+		label := p.Label
 		if cur.Store == p.Store {
-			c = colText // active theme reads white, others in their accent
+			label = "● " + label // marker, not a colour change: name keeps its accent
 		}
-		grid.Add(newWord(p.Label, 12, c, func() {
+		grid.Add(newWord(label, 12, p.Accent, func() {
 			go u.eng.SetTheme(p.Store)
 			applyPalette(p)
 			u.app.Settings().SetTheme(newLuminaTheme())
@@ -747,17 +788,32 @@ func (u *ui) themesSheet() fyne.CanvasObject {
 			u.showHome()
 		}))
 	}
-	return container.NewVBox(sheetLabel("theme"), grid, gap(4))
+	lay := container.NewHBox(layout.NewSpacer())
+	curLay := u.layoutPref()
+	for _, l := range []string{"classic", "capsule", "tiles"} {
+		l := l
+		label := strings.ToUpper(l)
+		if l == curLay {
+			label = "● " + label
+		}
+		lay.Add(newWord(label, 12, colText, func() {
+			u.app.Preferences().SetString(layoutPrefKey, l)
+			u.tab = "light" // land on the home the user just picked
+			u.showHome()
+		}))
+	}
+	lay.Add(layout.NewSpacer())
+	return container.NewVBox(sheetLabel("theme"), grid, gap(4),
+		sheetLabel("home layout"), lay, gap(4))
 }
 
 // ── manage: full-height sheet ───────────────────────────────────────
 
 func (u *ui) showManage(autoScan bool) {
 	u.viewGen++
-	title := canvas.NewText("Manage", colText)
-	title.TextSize = 20
+	title := monoText("Manage", 18, colText)
 	head := container.NewPadded(container.NewBorder(nil, nil, title,
-		newWord("✕ CLOSE", 11, colAccent, func() { u.showHome() })))
+		newWord("CLOSE", 11, colAccent, func() { u.showHome() })))
 
 	body := container.NewVBox()
 	composer := container.NewVBox()
@@ -770,12 +826,13 @@ func (u *ui) showManage(autoScan bool) {
 	// window-layer scrim darkens everything (aura included) behind manage
 	u.dim.Show()
 	u.dim.Refresh()
+	// composer scrolls with the list, right under GROUPS — no empty middle
 	u.content.Objects = []fyne.CanvasObject{
 		container.NewPadded(container.NewBorder(
 			container.NewVBox(gap(24), head),
-			container.NewVBox(composer, gap(10)),
-			nil, nil,
-			container.NewVScroll(container.NewPadded(body)),
+			nil, nil, nil,
+			container.NewVScroll(container.NewPadded(
+				container.NewVBox(body, gap(8), composer, gap(10)))),
 		)),
 	}
 	u.content.Refresh()
@@ -827,7 +884,7 @@ func hairRow(left fyne.CanvasObject, actions ...fyne.CanvasObject) fyne.CanvasOb
 func rowTitle(name, meta string) fyne.CanvasObject {
 	n := canvas.NewText(name, colText)
 	n.TextSize = 15
-	return container.NewVBox(n, monoText(meta, 8, colDim))
+	return container.NewVBox(n, monoText(meta, 10, colDim))
 }
 
 // confirmWord turns DELETE into a two-tap confirm.
