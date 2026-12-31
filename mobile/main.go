@@ -307,9 +307,8 @@ func (u *ui) showHome() {
 		go2 := newWord("✚ DISCOVER DEVICES", 13, colAccent, func() { u.showManage(true) })
 		box := container.NewVBox(msg, gap(14), container.NewCenter(go2))
 		if u.updTag != "" { // an update must be reachable even before setup
-			box.Add(gap(10))
-			box.Add(container.NewCenter(
-				newWord(strings.ToUpper(u.updTag)+" AVAILABLE", 10, colAccent, u.openUpdate)))
+			box.Add(gap(14))
+			box.Add(u.updateChip())
 		}
 		u.content.Objects = []fyne.CanvasObject{container.NewCenter(box)}
 		u.content.Refresh()
@@ -358,11 +357,14 @@ func (u *ui) showHome() {
 	}
 	chips.Add(layout.NewSpacer())
 
-	head := container.NewVBox(gap(36), title, gap(4), container.NewHScroll(chips))
+	topGap := float32(36)
 	if u.updTag != "" {
-		up := newWord(strings.ToUpper(u.updTag)+" AVAILABLE", 10, colAccent, u.openUpdate)
+		topGap = 18 // chip below needs the room; hero must not overflow
+	}
+	head := container.NewVBox(gap(topGap), title, gap(4), container.NewHScroll(chips))
+	if u.updTag != "" {
 		head.Add(gap(6))
-		head.Add(container.NewCenter(up))
+		head.Add(u.updateChip())
 	}
 
 	// active sleep timer surfaces on the hero, whatever tab is open; this is

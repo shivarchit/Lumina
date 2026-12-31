@@ -324,8 +324,14 @@ func (u *ui) capsuleCenter(timerTxt fyne.CanvasObject) fyne.CanvasObject {
 		squareBtn(kel, "kelvin"), gap(10),
 		squareBtn(slp, "sleep"), layout.NewSpacer())
 
+	// update chip in the header eats vertical room; give it back here so the
+	// hero never overflows into the header (Fyne does not clip overflow)
+	capH := float32(288)
+	if u.updTag != "" {
+		capH = 240
+	}
 	row := container.NewHBox(layout.NewSpacer(),
-		container.NewGridWrap(fyne.NewSize(122, 288), c), gap(18), squares, layout.NewSpacer())
+		container.NewGridWrap(fyne.NewSize(122, capH), c), gap(18), squares, layout.NewSpacer())
 
 	u.descTxt = monoText(u.describeLight(), 9, colDim)
 	u.descTxt.Alignment = fyne.TextAlignCenter
@@ -479,8 +485,7 @@ func (u *ui) tilesPage() fyne.CanvasObject {
 	var head fyne.CanvasObject = container.New(layout.NewCustomPaddedLayout(0, 6, 17, 17),
 		container.NewBorder(nil, nil, title, edit))
 	if u.updTag != "" {
-		head = container.NewVBox(head, container.NewCenter(
-			newWord(strings.ToUpper(u.updTag)+" AVAILABLE", 10, colAccent, u.openUpdate)))
+		head = container.NewVBox(head, u.updateChip(), gap(4))
 	}
 
 	grid := container.NewGridWithColumns(2)
@@ -504,12 +509,26 @@ func (u *ui) tilesPage() fyne.CanvasObject {
 	// label shares the cards' inner left edge: page 12 + tile 5 = 17
 	label := container.New(layout.NewCustomPaddedLayout(0, 0, 5, 5),
 		monoText("SCENES", 10, colDim))
-	body := container.NewVBox(grid, gap(14),
-		label, gap(4), sg, container.NewCenter(more), gap(10),
+	body := container.NewVBox(grid, gap(10),
+		label, gap(4), sg, container.NewCenter(more), gap(8),
 		u.timerCard(), gap(10))
 
 	bottom := container.NewStack(sheetBG(0xCC), container.NewPadded(container.NewVBox(
-		gap(6), u.navRow(), container.NewCenter(u.status), gap(12))))
-	return container.NewBorder(container.NewVBox(gap(34), head), bottom, nil, nil,
+		gap(4), u.navRow(), container.NewCenter(u.status), gap(2))))
+	topGap := float32(34)
+	if u.updTag != "" {
+		topGap = 16 // chip needs the room; keep the timer card above the fold
+	}
+	return container.NewBorder(container.NewVBox(gap(topGap), head), bottom, nil, nil,
 		container.NewVScroll(container.New(layout.NewCustomPaddedLayout(4, 8, 12, 12), body)))
+}
+
+// updateChip is the one update affordance, shared by every layout: a pill
+// that is visibly a button, not a caption.
+func (u *ui) updateChip() fyne.CanvasObject {
+	r := roundedCard(blendBG(colAccent, 0x3A), withAlpha(colAccent, 0x90), 0)
+	r.CornerRadius = 16
+	w := newWord(strings.ToUpper(u.updTag)+" READY — TAP TO INSTALL", 11, colAccent, u.openUpdate)
+	return container.NewCenter(container.NewStack(r,
+		container.New(layout.NewCustomPaddedLayout(8, 8, 18, 18), w)))
 }
