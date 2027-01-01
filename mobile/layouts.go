@@ -225,9 +225,12 @@ func (r *capsuleRenderer) Layout(s fyne.Size) {
 	c.bg.Resize(s)
 	c.bg.CornerRadius = s.Width / 2
 	fillH := float32(c.value/100) * s.Height
+	if c.value > 0 && fillH < s.Width {
+		fillH = s.Width // keep a round pill cap at low brightness
+	}
 	c.fill.Resize(fyne.NewSize(s.Width, fillH))
 	c.fill.Move(fyne.NewPos(0, s.Height-fillH))
-	c.fill.CornerRadius = float32(math.Min(float64(s.Width/2), float64(fillH/2)))
+	c.fill.CornerRadius = s.Width / 2
 	c.num.Resize(fyne.NewSize(s.Width, 36))
 	c.num.Move(fyne.NewPos(0, s.Height-72))
 	c.sub.Resize(fyne.NewSize(s.Width, 14))
