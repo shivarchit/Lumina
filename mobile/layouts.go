@@ -5,6 +5,7 @@ package main
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"math"
 	"strconv"
@@ -121,11 +122,19 @@ type capsule struct {
 	onChange func(float64)
 	onEnd    func(int)
 
-	bg, fill *canvas.Rectangle
-	blobs    []*canvas.Circle
-	num      *canvas.Text
-	sub      *canvas.Text
-	anim     *fyne.Animation
+	bg    *canvas.Rectangle
+	water *canvas.Raster
+	blobs []*canvas.Circle
+	num   *canvas.Text
+	sub   *canvas.Text
+	anim  *fyne.Animation
+
+	// water state
+	fc, hc       color.NRGBA // fill and surface-highlight colors
+	angle, angV  float64     // surface tilt spring state
+	waveT, lastT float64
+	img          *image.RGBA
+	surf         []float64
 
 	startV   float64
 	startY   float32
@@ -171,7 +180,7 @@ func (c *capsule) CreateRenderer() fyne.WidgetRenderer {
 	c.bg = canvas.NewRectangle(blendBG(colText, 0x1E))
 	c.bg.StrokeColor = color.NRGBA{R: 0xFF, G: 0xFF, B: 0xFF, A: 0x24}
 	c.bg.StrokeWidth = 1
-	c.fill = canvas.NewRectangle(c.col)
+	c.water = canvas.NewRaster(c.drawWater)
 	c.num = boldText("", 30, colText)
 	c.num.Alignment = fyne.TextAlignCenter
 	c.sub = monoText("BRIGHTNESS", 9, colDim)
@@ -180,6 +189,7 @@ func (c *capsule) CreateRenderer() fyne.WidgetRenderer {
 		c.blobs = append(c.blobs, canvas.NewCircle(lighten(c.col, 0.55)))
 	}
 
+	startTilt()
 	start := time.Now()
 	c.anim = fyne.NewAnimation(time.Hour, func(float32) {
 		t := time.Since(start).Seconds()
@@ -187,6 +197,21 @@ func (c *capsule) CreateRenderer() fyne.WidgetRenderer {
 		if s.Height == 0 {
 			return
 		}
+
+		// water physics: spring the surface toward the gravity normal
+		dt := t - c.lastT
+		c.lastT = t
+		if dt <= 0 || dt > 0.05 {
+			dt = 0.016
+		}
+		ax, ay := tiltGravity()
+		target := math.Atan2(-float64(ax), float64(ay))
+		target = math.Max(-0.7, math.Min(0.7, target))
+		c.angV += (40*(target-c.angle) - 6*c.angV) * dt
+		c.angle += c.angV * dt
+		c.waveT = t
+		c.water.Refresh()
+
 		fillH := float32(c.value/100) * s.Height
 		top := s.Height - fillH
 		for i, sp := range lavaSpecs {
@@ -224,13 +249,8 @@ func (r *capsuleRenderer) Layout(s fyne.Size) {
 	c := r.c
 	c.bg.Resize(s)
 	c.bg.CornerRadius = s.Width / 2
-	fillH := float32(c.value/100) * s.Height
-	if c.value > 0 && fillH < s.Width {
-		fillH = s.Width // keep a round pill cap at low brightness
-	}
-	c.fill.Resize(fyne.NewSize(s.Width, fillH))
-	c.fill.Move(fyne.NewPos(0, s.Height-fillH))
-	c.fill.CornerRadius = s.Width / 2
+	c.water.Resize(s)
+	c.water.Move(fyne.NewPos(0, 0))
 	c.num.Resize(fyne.NewSize(s.Width, 36))
 	c.num.Move(fyne.NewPos(0, s.Height-72))
 	c.sub.Resize(fyne.NewSize(s.Width, 14))
@@ -248,8 +268,9 @@ func (r *capsuleRenderer) Refresh() {
 	if !c.on {
 		fc = withAlpha(c.col, 0x30)
 	}
-	c.fill.FillColor = fc
-	c.fill.Refresh()
+	c.fc = fc
+	c.hc = withAlpha(lighten(c.col, 0.45), fc.A)
+	c.water.Refresh()
 	for _, b := range c.blobs {
 		b.FillColor = withAlpha(lighten(c.col, 0.55), 0xD0)
 		b.Refresh()
@@ -263,7 +284,7 @@ func (r *capsuleRenderer) Refresh() {
 }
 
 func (r *capsuleRenderer) Objects() []fyne.CanvasObject {
-	objs := []fyne.CanvasObject{r.c.bg, r.c.fill}
+	objs := []fyne.CanvasObject{r.c.bg, r.c.water}
 	for _, b := range r.c.blobs {
 		objs = append(objs, b)
 	}
@@ -271,6 +292,67 @@ func (r *capsuleRenderer) Objects() []fyne.CanvasObject {
 }
 
 func (r *capsuleRenderer) Destroy() { r.c.anim.Stop() }
+
+// drawWater renders the brightness fill as water: surface tilted to stay
+// level under the current gravity reading, with a slosh-driven ripple,
+// clipped to the capsule's pill shape. Runs per frame on the raster.
+func (c *capsule) drawWater(w, h int) image.Image {
+	if c.img == nil || c.img.Rect.Dx() != w || c.img.Rect.Dy() != h {
+		c.img = image.NewRGBA(image.Rect(0, 0, w, h))
+		c.surf = make([]float64, w)
+	}
+	img := c.img
+	for i := range img.Pix {
+		img.Pix[i] = 0
+	}
+	if w == 0 || h == 0 || c.value <= 0 {
+		return img
+	}
+	fw, fh := float64(w), float64(h)
+	r, cx := fw/2, fw/2
+	px := fw / 110 // device pixels per layout point
+	base := fh - c.value/100*fh
+	slope := math.Tan(c.angle)
+	amp := math.Min(math.Abs(c.angV)*fw*0.08+fw*0.008, fw*0.06)
+	for x := 0; x < w; x++ {
+		c.surf[x] = base - slope*(float64(x)-cx) +
+			amp*math.Sin(float64(x)/fw*9.4+c.waveT*5)
+	}
+	hl := 2.5 * px // surface highlight band, ~2.5pt
+	for y := 0; y < h; y++ {
+		fy := float64(y)
+		x0, x1 := 0, w
+		if fy < r || fy > fh-r {
+			dy := r - fy
+			if fy > fh-r {
+				dy = fy - (fh - r)
+			}
+			half := math.Sqrt(math.Max(0, r*r-dy*dy))
+			x0, x1 = int(cx-half), int(cx+half)
+		}
+		row := img.Pix[y*img.Stride:]
+		for x := x0; x < x1; x++ {
+			d := fy - c.surf[x]
+			if d < 0 {
+				continue
+			}
+			col := c.fc
+			if d < hl {
+				col = c.hc
+			}
+			a := int(col.A)
+			if d < px { // soft 1pt edge on the surface
+				a /= 2
+			}
+			o := x * 4
+			row[o] = uint8(int(col.R) * a / 255)
+			row[o+1] = uint8(int(col.G) * a / 255)
+			row[o+2] = uint8(int(col.B) * a / 255)
+			row[o+3] = uint8(a)
+		}
+	}
+	return img
+}
 
 // ── capsule home center ─────────────────────────────────────────────
 
