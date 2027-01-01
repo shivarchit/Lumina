@@ -54,10 +54,14 @@ int64_t enqueueApk(uintptr_t jni_env, uintptr_t ctx, const char *url, const char
 	(*env)->CallObjectMethod(env, req, setVis, 1);
 	if (bail(env)) return 0;
 
-	// req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
-	jmethodID setDest = (*env)->GetMethodID(env, reqClass, "setDestinationInExternalPublicDir",
-		"(Ljava/lang/String;Ljava/lang/String;)Landroid/app/DownloadManager$Request;");
-	(*env)->CallObjectMethod(env, req, setDest,
+	// req.setDestinationInExternalFilesDir(context, DIRECTORY_DOWNLOADS, name):
+	// app-scoped dir, so no other app can swap the APK between download and
+	// install (the public Downloads dir allowed that on older Androids). The
+	// installer still re-verifies the update signature against the installed
+	// app, so a swapped file could at worst masquerade as a different package.
+	jmethodID setDest = (*env)->GetMethodID(env, reqClass, "setDestinationInExternalFilesDir",
+		"(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Landroid/app/DownloadManager$Request;");
+	(*env)->CallObjectMethod(env, req, setDest, context,
 		(*env)->NewStringUTF(env, "Download"), (*env)->NewStringUTF(env, name));
 	if (bail(env)) return 0;
 
