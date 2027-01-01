@@ -15,7 +15,7 @@ static int bail(JNIEnv *env) {
 	return 0;
 }
 
-int enqueueApk(uintptr_t jni_env, uintptr_t ctx, const char *url, const char *name) {
+int64_t enqueueApk(uintptr_t jni_env, uintptr_t ctx, const char *url, const char *name) {
 	JNIEnv *env = (JNIEnv *)jni_env;
 	jobject context = (jobject)ctx;
 
@@ -69,13 +69,64 @@ int enqueueApk(uintptr_t jni_env, uintptr_t ctx, const char *url, const char *na
 		(*env)->NewStringUTF(env, "download"));
 	if (bail(env) || dm == NULL) return 0;
 
-	// dm.enqueue(req);
+	// long id = dm.enqueue(req);
 	jclass dmClass = (*env)->GetObjectClass(env, dm);
 	jmethodID enqueue = (*env)->GetMethodID(env, dmClass, "enqueue",
 		"(Landroid/app/DownloadManager$Request;)J");
-	(*env)->CallLongMethod(env, dm, enqueue, req);
+	jlong id = (*env)->CallLongMethod(env, dm, enqueue, req);
 	if (bail(env)) return 0;
 
+	return (int64_t)id;
+}
+
+// installDownloaded launches the package installer for a finished download.
+// Returns 1 when the installer was started, 0 while the download is still
+// running (uri not available yet), -1 on a Java exception. The notification
+// tap is unreliable across OEM skins (the install-unknown-apps grant goes to
+// the Downloads provider, not us), so the app fires the intent itself.
+int installDownloaded(uintptr_t jni_env, uintptr_t ctx, int64_t id) {
+	JNIEnv *env = (JNIEnv *)jni_env;
+	jobject context = (jobject)ctx;
+
+	jclass ctxClass = (*env)->GetObjectClass(env, context);
+	jmethodID getSS = (*env)->GetMethodID(env, ctxClass, "getSystemService",
+		"(Ljava/lang/String;)Ljava/lang/Object;");
+	jobject dm = (*env)->CallObjectMethod(env, context, getSS,
+		(*env)->NewStringUTF(env, "download"));
+	if (bail(env) || dm == NULL) return -1;
+
+	// Uri uri = dm.getUriForDownloadedFile(id); null until SUCCESSFUL
+	jclass dmClass = (*env)->GetObjectClass(env, dm);
+	jmethodID getUri = (*env)->GetMethodID(env, dmClass, "getUriForDownloadedFile",
+		"(J)Landroid/net/Uri;");
+	jobject uri = (*env)->CallObjectMethod(env, dm, getUri, (jlong)id);
+	if (bail(env)) return -1;
+	if (uri == NULL) return 0;
+
+	// Intent in = new Intent(ACTION_VIEW).setDataAndType(uri, apk)
+	//     .addFlags(NEW_TASK | GRANT_READ_URI_PERMISSION);
+	jclass intentClass = (*env)->FindClass(env, "android/content/Intent");
+	if (bail(env) || intentClass == NULL) return -1;
+	jmethodID intentInit = (*env)->GetMethodID(env, intentClass, "<init>",
+		"(Ljava/lang/String;)V");
+	jobject intent = (*env)->NewObject(env, intentClass, intentInit,
+		(*env)->NewStringUTF(env, "android.intent.action.VIEW"));
+	if (bail(env) || intent == NULL) return -1;
+	jmethodID setDT = (*env)->GetMethodID(env, intentClass, "setDataAndType",
+		"(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;");
+	(*env)->CallObjectMethod(env, intent, setDT, uri,
+		(*env)->NewStringUTF(env, "application/vnd.android.package-archive"));
+	if (bail(env)) return -1;
+	jmethodID addFlags = (*env)->GetMethodID(env, intentClass, "addFlags",
+		"(I)Landroid/content/Intent;");
+	(*env)->CallObjectMethod(env, intent, addFlags, 0x10000001);
+	if (bail(env)) return -1;
+
+	// context.startActivity(intent);
+	jmethodID startAct = (*env)->GetMethodID(env, ctxClass, "startActivity",
+		"(Landroid/content/Intent;)V");
+	(*env)->CallVoidMethod(env, context, startAct, intent);
+	if (bail(env)) return -1;
 	return 1;
 }
 
