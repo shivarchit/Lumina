@@ -358,11 +358,14 @@ func (c *capsule) drawWater(w, h int) image.Image {
 
 // squareBtn is a rounded quick-action tile around a tappable word.
 func squareBtn(big *word, sub string) fyne.CanvasObject {
+	return squareBtnT(big, monoText(strings.ToUpper(sub), 9, colDim))
+}
+
+func squareBtnT(big *word, s *canvas.Text) fyne.CanvasObject {
 	rect := canvas.NewRectangle(blendBG(colText, 0x1A))
 	rect.CornerRadius = 22
 	rect.StrokeColor = colFaint
 	rect.StrokeWidth = 1
-	s := monoText(strings.ToUpper(sub), 9, colDim)
 	inner := container.NewVBox(layout.NewSpacer(),
 		container.NewHBox(layout.NewSpacer(), big, layout.NewSpacer()),
 		container.NewHBox(layout.NewSpacer(), s, layout.NewSpacer()),
@@ -396,17 +399,26 @@ func (u *ui) capsuleCenter(timerTxt fyne.CanvasObject) fyne.CanvasObject {
 		c.setState(u.bright, c.col, u.power)
 	})
 	u.showPower()
-	kel := newWord(fmt.Sprintf("%dK", u.temp()), 14, colAccent, func() {
+	// kelvin is meaningless while the light runs a color — show the color
+	kelLabel, kelSub := u.kelvinCard()
+	kel := newWord(kelLabel, 14, colAccent, func() {
 		u.tab = "light"
 		u.showHome()
 	})
-	slp := newWord("30M", 14, hex(0x89B4FA), func() {
-		u.startSleep(30)
-		u.setStatus("sleep in 30 min", colOK)
+	u.kelWord = kel
+	u.kelSubT = monoText(kelSub, 9, colDim)
+	// tap opens the timer sheet (presets + manual) instead of blind 30m
+	slpLabel := "SET"
+	if s := u.countdownStr(); s != "" {
+		slpLabel = s
+	}
+	slp := newWord(slpLabel, 14, hex(0x89B4FA), func() {
+		u.tab = "timer"
+		u.showHome()
 	})
 	squares := container.NewVBox(layout.NewSpacer(),
 		squareBtn(u.pwWord, "power"), gap(10),
-		squareBtn(kel, "kelvin"), gap(10),
+		squareBtnT(kel, u.kelSubT), gap(10),
 		squareBtn(slp, "sleep"), layout.NewSpacer())
 
 	// update chip in the header eats vertical room; give it back here so the

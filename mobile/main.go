@@ -75,6 +75,8 @@ type ui struct {
 	numTxt        *canvas.Text
 	descTxt       *canvas.Text
 	pwWord        *word
+	kelWord       *word        // capsule kelvin/color card, nil elsewhere
+	kelSubT       *canvas.Text // its caption
 	manageRebuild func()
 	timerTick     func() // timer tab's countdown render, driven by hero ticker
 	viewGen       int
@@ -164,14 +166,37 @@ func (u *ui) paint(c color.NRGBA, action string, params map[string]interface{}) 
 		u.caps.setState(u.bright, c, true)
 	}
 	u.sendPilot(action, params)
-	go u.eng.SetLastState(nrgbaHex(c), 0, 0)
-	u.refreshDesc()
+	go func() { // persist off the UI thread, then refresh captions from config
+		u.eng.SetLastState(nrgbaHex(c), 0, 0)
+		fyne.Do(u.refreshLightMeta)
+	}()
 }
 
 func (u *ui) refreshDesc() {
 	if u.descTxt != nil {
 		u.descTxt.Text = u.describeLight()
 		u.descTxt.Refresh()
+	}
+}
+
+// kelvinCard is the capsule side card's label: the white temperature, or
+// the active color when kelvin would be meaningless.
+func (u *ui) kelvinCard() (string, string) {
+	if lc := u.eng.GetConfig().LastColor; lc != "" {
+		return strings.ToUpper(lc), "COLOR"
+	}
+	return fmt.Sprintf("%dK", u.temp()), "KELVIN"
+}
+
+// refreshLightMeta repaints everything that captions the persisted light
+// state: the description line and the capsule kelvin/color card.
+func (u *ui) refreshLightMeta() {
+	u.refreshDesc()
+	if u.kelWord != nil {
+		l, s := u.kelvinCard()
+		u.kelWord.set(l, colAccent)
+		u.kelSubT.Text = s
+		u.kelSubT.Refresh()
 	}
 }
 
@@ -610,7 +635,7 @@ func (u *ui) lightSheet() fyne.CanvasObject {
 			go func() { // persist off the UI thread: two JSON writes
 				u.eng.ClearLastColor() // white mode: temp, not old RGB, restores
 				u.eng.SetLastState("", 0, int(v))
-				fyne.Do(u.refreshDesc)
+				fyne.Do(u.refreshLightMeta)
 			}()
 		})
 
